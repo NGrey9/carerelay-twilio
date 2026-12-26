@@ -93,7 +93,7 @@ _CVV_PATTERN = re.compile(
     r"(?i)\b(cvv2?|cvc2?|security code|mã bảo mật|código de seguridad)\s*(?:is|là|es|:|#|=)?\s*(\d{3,4})\b"
 )
 _PASSWORD_PATTERN = re.compile(
-    r"(?i)\b(password|passcode|pin code|pin|secret(?:\s+code)?|mật khẩu|mã pin|contraseña)\s*(?:is|là|es|:|=)?\s*([^\s,;!?\"']+)"
+    r"(?i)\b(password|passcode|pin code|pin|secret(?:\s+code)?|mật khẩu|mã pin|contraseña)\s*(?:is|là|es|:|=)?\s*(\S+)"
 )
 _PHI_DOB_PATTERN = re.compile(
     r"(?i)\b(dob|date of birth|birthday|ngày sinh|fecha de nacimiento)\s*(?:is|là|es|:|=)?\s*"
@@ -198,15 +198,27 @@ def redact_sensitive(text: str) -> RedactionReport:
 
     clean = _CVV_PATTERN.sub(_sub_cvv, clean)
 
-    # 4. Passwords / Passcodes / PINs / Secrets
+    # 4. Passwords / Passcodes / PINs / Secrets (preserve only outer sentence punctuation)
     def _sub_password(match: re.Match[str]) -> str:
         nonlocal redaction_count
-        secret_val = match.group(2)
-        if secret_val.startswith("[REDACTED"):
+        raw_token = match.group(2)
+        if raw_token.startswith("[REDACTED"):
             return match.group(0)
+
+        lead_chars = "\"'("
+        trail_chars = ",;.?!\"')"
+        lead_len = len(raw_token) - len(raw_token.lstrip(lead_chars))
+        lead = raw_token[:lead_len]
+        rest = raw_token[lead_len:]
+        secret_core = rest.rstrip(trail_chars)
+        trail = rest[len(secret_core) :]
+
+        if not secret_core or secret_core.startswith("[REDACTED"):
+            return match.group(0)
+
         redaction_count += 1
         _add_cat("AUTH_SECRET")
-        return f"{match.group(1)} [REDACTED-SECRET]"
+        return f"{match.group(1)} {lead}[REDACTED-SECRET]{trail}"
 
     clean = _PASSWORD_PATTERN.sub(_sub_password, clean)
 

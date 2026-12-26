@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-38bdf8.svg)](./pyproject.toml)
 [![Twilio ConversationRelay](https://img.shields.io/badge/Protocol-Twilio%20ConversationRelay-ef4444.svg)](./app/session.py)
-[![Pytest 38/38](https://img.shields.io/badge/Tests-38%2F38%20PASS-22c55e.svg)](./tests)
+[![Pytest 39/39](https://img.shields.io/badge/Tests-39%2F39%20PASS-22c55e.svg)](./tests)
 [![Security: Strict CSP](https://img.shields.io/badge/UI-Strict%20CSP%20%C2%B7%200%20innerHTML-a855f7.svg)](./tests/test_pro_hardening.py)
 [![Docker Ready](https://img.shields.io/badge/Deploy-Docker%20Ready-14b8a6.svg)](./Dockerfile)
 
@@ -47,7 +47,7 @@ Open **`http://127.0.0.1:8000`** in your browser:
    - **4. Red-Flag Emergency Escalation** — watch `<1ms` triage trigger `EMERGENCY_ESCALATED`, block routine LLM booking (`0` booked), and emit `end.handoffData`.
 2. Pick any open doctor/slot + language (`en-US`, `es-MX`, `vi-VN`) in the **Live SQLite WAL Multilingual Slot Picker** or start a custom call with DTMF keypad (`1`, `2`, `3`, `9`, `0`, `#`), Web Speech API mic/TTS, and the **Live ConversationRelay WebSocket Wire Frame Inspector**.
 
-### Automated Test Suite (`38/38 PASS`)
+### Automated Test Suite (`39/39 PASS`)
 
 ```bash
 pytest -v
@@ -100,7 +100,7 @@ carerelay-twilio/
 │   ├── telemetry.py            # Real-time WebSocket hub for /ws/dashboard
 │   └── main.py                 # FastAPI routes, Strict CSP middleware, TwiML builders & static UI
 ├── static/                     # Zero-CDN, Zero-innerHTML Mission Control UI & Wire Frame Inspector
-├── tests/                      # 38 unit, concurrency, security, redaction, triage & WebSocket tests
+├── tests/                      # 39 unit, concurrency, security, redaction, triage & WebSocket tests
 ├── .env.example                # Complete environment template (zero hardcoded secrets)
 ├── DEVPOST_SUBMISSION.md       # Devpost entry copy, 3-minute video script & Twilio wiring guide
 ├── Dockerfile                  # Production-ready Python 3.13 slim container
@@ -135,7 +135,7 @@ carerelay-twilio/
 ## Transparency: Simulator Mode & AI-Assisted Engineering
 
 - **Local Simulator & Deterministic Replay Mode:** Running without external credentials launches the complete Twilio ConversationRelay WebSocket state machine locally with auto-seeded clinic slots/prescriptions and simulated SMS/outbound call logging (clearly badged `ENGINE: LOCAL` and `TWILIO: SIMULATOR READY` in the UI header).
-- **Human Accountability & AI-Assisted Workflow:** CareRelay is designed, engineered, and maintained by **Nguyen Thanh Nhan (`NGrey9`, VeriStack Studio)**. AI coding assistants were used to accelerate boilerplate, test-case expansion, and documentation drafting, while every ConversationRelay frame transition, Twilio HMAC vector, Luhn PCI/PHI redaction rule, Strict CSP header, DOM safety check, and 8-thread SQLite WAL concurrency invariant is verified deterministically by the `38/38` automated `pytest` suite and Playwright Chromium audits.
+- **Human Accountability & AI-Assisted Workflow:** CareRelay is designed, engineered, and maintained by **Nguyen Thanh Nhan (`NGrey9`, VeriStack Studio)**. AI coding assistants were used to accelerate boilerplate, test-case expansion, and documentation drafting, while every ConversationRelay frame transition, Twilio HMAC vector, Luhn PCI/PHI redaction rule, Strict CSP header, DOM safety check, and 8-thread SQLite WAL concurrency invariant is verified deterministically by the `39/39` automated `pytest` suite and Playwright Chromium audits.
 
 ---
 

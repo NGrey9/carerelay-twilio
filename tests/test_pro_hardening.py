@@ -145,13 +145,36 @@ def test_pci_phi_redaction_comprehensive_patterns_and_no_false_positives():
     assert "PHI_DOB" in report.categories
     assert "PHI_ID" in report.categories
 
-    for secret in ("4242", "918", "123-45-6789", "ClinicPass!2027", "1988-04-12", "MRN-88991"):
+    for secret in ("4242", "918", "123-45-6789", "ClinicPass", "!2027", "1988-04-12", "MRN-88991"):
         assert secret not in report.clean_text
 
     # Safe clinic identifiers must remain completely intact
     assert "2027-01-20T10:30" in report.clean_text
     assert "RX-4091" in report.clean_text
     assert "+14155550142" in report.clean_text
+
+
+def test_password_special_chars_zero_suffix_leak_and_punctuation_preservation():
+    """Passwords containing !, ?, @, # must redact completely with 0 suffix leakage while keeping trailing punctuation."""
+    r1 = redact_sensitive("My password is ClinicPass!2027, DOB 1988-04-12.")
+    assert r1.clean_text == "My password [REDACTED-SECRET], DOB [REDACTED-PHI-DOB]."
+    assert "ClinicPass" not in r1.clean_text
+    assert "!2027" not in r1.clean_text
+
+    r2 = redact_sensitive("Keep this quiet: password TopSecret!99.")
+    assert r2.clean_text == "Keep this quiet: password [REDACTED-SECRET]."
+    assert "TopSecret" not in r2.clean_text
+    assert "!99" not in r2.clean_text
+
+    r3 = redact_sensitive("My passcode is P@ss?Word!#99? Thanks!")
+    assert r3.clean_text == "My passcode [REDACTED-SECRET]? Thanks!"
+    for leaked in ("P@ss", "Word", "!#99", "@"):
+        assert leaked not in r3.clean_text
+
+    # Plain question without an actual secret must not trigger false redaction
+    r4 = redact_sensitive("What is my password?")
+    assert r4.redacted is False
+    assert r4.clean_text == "What is my password?"
 
 
 def test_pci_phi_zero_leak_e2e_persisted_sqlite_clean(make_client):
@@ -171,12 +194,30 @@ def test_pci_phi_zero_leak_e2e_persisted_sqlite_clean(make_client):
         assert "RX-4091" in spoken
         assert "redacted" in spoken.lower()
 
-    # Inspect REST call detail + full dashboard snapshot + raw SQLite file rows
-    detail_json = json.dumps(client.get(f"/api/calls/{call_sid}").json())
-    snapshot_json = json.dumps(client.get("/api/dashboard/snapshot").json())
-    for forbidden in ("4242", "918", "123-45-6789", "TopSecret!99", "1990-05-14"):
+    # Strip volatile timestamp & latency fields so 3-digit CVV checks never collide with ISO microseconds
+    def _strip_volatile(obj):
+        if isinstance(obj, dict):
+            return {
+                k: _strip_volatile(v)
+                for k, v in obj.items()
+                if not k.endswith("_at") and "latency" not in k
+            }
+        if isinstance(obj, list):
+            return [_strip_volatile(item) for item in obj]
+        return obj
+
+    detail_data = client.get(f"/api/calls/{call_sid}").json()
+    snapshot_data = client.get("/api/dashboard/snapshot").json()
+    detail_json = json.dumps(_strip_volatile(detail_data))
+    snapshot_json = json.dumps(_strip_volatile(snapshot_data))
+    for forbidden in ("4242", "918", "123-45-6789", "TopSecret", "!99", "1990-05-14"):
         assert forbidden not in detail_json, f"Leak '{forbidden}' found in /api/calls/{call_sid}"
         assert forbidden not in snapshot_json, f"Leak '{forbidden}' found in /api/dashboard/snapshot"
+
+    prompt_turns = [t for t in detail_data["transcript"] if t["role"] == "caller" and t["event_type"] == "prompt"]
+    assert len(prompt_turns) == 1
+    assert "password [REDACTED-SECRET]," in prompt_turns[0]["content"]
+    assert "!99" not in prompt_turns[0]["content"]
 
     assert "[REDACTED-CARD]" in detail_json
     assert "[REDACTED-CVV]" in detail_json

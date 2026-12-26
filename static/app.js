@@ -1006,8 +1006,12 @@
             dbText = promptTurn.content;
             categories = (promptTurn.metadata && promptTurn.metadata.redaction_categories) || [];
           }
-          const dbSerialized = JSON.stringify(detail);
-          const forbidden = ["4242", "123-45-6789", "ClinicPass!2027", "CVV 918", "1988-04-12"];
+          const scrubVolatile = (obj) =>
+            JSON.stringify(obj, (key, val) =>
+              key.endsWith("_at") || key.includes("latency") ? undefined : val
+            );
+          const dbSerialized = scrubVolatile(detail);
+          const forbidden = ["4242", "123-45-6789", "ClinicPass", "!2027", "918", "1988-04-12"];
           leakCount = forbidden.filter((token) => dbSerialized.includes(token)).length;
         }
       } catch (_) {
