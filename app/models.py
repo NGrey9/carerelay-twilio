@@ -135,4 +135,13 @@ class TriageAssessment(BaseModel):
     matched_signals: list[str] = Field(default_factory=list)
     confidence: float = 0.92
     recommended_action: str = "continue"
+    clinical_flag: str = ""
     summary: str = ""
+
+
+class RedactionReport(BaseModel):
+    clean_text: str
+    redacted: bool = False
+    categories: list[str] = Field(default_factory=list)
+    redaction_count: int = 0
+    luhn_cards_blocked: int = 0

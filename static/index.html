@@ -3,37 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CareRelay — Twilio ConversationRelay Live Operator Dashboard</title>
+  <title>CareRelay — Twilio ConversationRelay Live Operator Dashboard &amp; Simulator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23080d18' stroke='%2322d3ee' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2322d3ee'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo-dot"></div>
+      <div class="logo-dot" aria-hidden="true"></div>
       <div>
         <h1>CareRelay <span class="badge-accent">ConversationRelay</span></h1>
         <p class="subtitle" id="clinicName">Harbor Health Clinic — Multilingual Voice AI Receptionist &amp; Emergency Triage</p>
       </div>
     </div>
     <div class="topbar-actions">
-      <span class="pill pill-ws" id="dashboardWsStatus">● Connecting...</span>
+      <span class="pill pill-ws" id="dashboardWsStatus">Connecting...</span>
       <span class="pill pill-engine" id="llmProviderBadge">ENGINE: LOCAL</span>
       <span class="pill pill-twilio" id="twilioModeBadge">TWILIO: SIMULATOR</span>
-      <button class="btn btn-ghost btn-xs" id="resetDemoBtn" title="Reset seeded clinic schedule and logs">🔄 Reset Demo</button>
-      <button class="btn btn-primary" id="openOutboundBtn">📞 Trigger Outbound Call</button>
+      <span class="pill pill-security" id="securityBadge">STRICT CSP · ZERO-LEAK</span>
+      <button type="button" class="btn btn-ghost btn-xs" id="resetDemoBtn" title="Reset seeded clinic schedule and logs">Reset Demo</button>
+      <button type="button" class="btn btn-primary" id="openOutboundBtn">Trigger Outbound Call</button>
     </div>
   </header>
 
-  <section class="emergency-banner hidden" id="emergencyBanner">
+  <section class="emergency-banner hidden" id="emergencyBanner" role="alert">
     <div class="emergency-banner-inner">
-      <span class="pulse-alert">🚨 EMERGENCY TRIAGE ESCALATION</span>
-      <span id="emergencyBannerText"></span>
-      <button class="btn btn-ghost btn-xs" id="dismissBannerBtn">Dismiss</button>
+      <div class="emergency-banner-left">
+        <span class="pulse-alert">EMERGENCY_ESCALATED</span>
+        <span id="emergencyBannerText"></span>
+      </div>
+      <button type="button" class="btn btn-ghost btn-xs" id="dismissBannerBtn">Dismiss</button>
     </div>
   </section>
 
-  <section class="kpi-strip">
+  <section class="kpi-strip" aria-label="Live Telemetry Metrics">
     <div class="kpi-card">
       <div class="kpi-label">Active Calls</div>
       <div class="kpi-value" id="kpiActiveCalls">0</div>
@@ -42,40 +45,96 @@
     <div class="kpi-card">
       <div class="kpi-label">Avg Turn Latency</div>
       <div class="kpi-value accent-cyan" id="kpiAvgLatency">0 ms</div>
-      <div class="kpi-sub">End-to-end tool + NLU</div>
+      <div class="kpi-sub" id="kpiTools">0 tool executions</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Booked Appointments</div>
+      <div class="kpi-label">SQLite WAL Bookings</div>
       <div class="kpi-value accent-green" id="kpiBooked">0</div>
-      <div class="kpi-sub" id="kpiOpenSlots">0 open slots (conflict-free)</div>
+      <div class="kpi-sub" id="kpiOpenSlots">0 open slots (UNIQUE lock)</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Escalations / Alerts</div>
+      <div class="kpi-label">Emergency Escalations</div>
       <div class="kpi-value accent-red" id="kpiEscalations">0</div>
-      <div class="kpi-sub" id="kpiEmergencies">0 P1 emergencies</div>
+      <div class="kpi-sub" id="kpiEmergencies">0 EMERGENCY_ESCALATED</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Barge-In Interrupts</div>
       <div class="kpi-value accent-amber" id="kpiInterrupts">0</div>
-      <div class="kpi-sub">Zero-echo async cancels</div>
+      <div class="kpi-sub">Async TTS cancellations</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Tool Executions</div>
-      <div class="kpi-value accent-purple" id="kpiTools">0</div>
-      <div class="kpi-sub">SQLite atomic + SMS</div>
+      <div class="kpi-label">PCI / PHI Redactions</div>
+      <div class="kpi-value accent-purple" id="kpiRedactions">0</div>
+      <div class="kpi-sub">0 raw secrets in SQLite</div>
     </div>
   </section>
 
   <main class="workspace">
     <!-- LEFT: Interactive Browser Call Simulator -->
-    <section class="panel simulator-panel">
+    <section class="panel simulator-panel" aria-label="Interactive Call Simulator">
       <div class="panel-header">
-        <h2>📱 Interactive Call Simulator</h2>
+        <h2>Interactive Call Simulator</h2>
         <span class="pill pill-muted" id="simCallState">IDLE</span>
       </div>
       <p class="panel-hint">
-        Speaks the exact <code>/ws/conversation</code> Twilio ConversationRelay JSON protocol live from your browser.
+        100% local zero-credential simulator speaking the exact <code>/ws/conversation</code> Twilio ConversationRelay JSON wire protocol.
       </p>
+
+      <div class="scenario-box">
+        <div class="section-label">1-Click Clinical Judge Scenarios (3-Min Demo)</div>
+        <div class="scenario-grid">
+          <button type="button" class="btn btn-scenario scenario-multilingual" id="scenarioMultilingualBtn" data-scenario="multilingual_booking">
+            <span class="scenario-num">1</span>
+            <span class="scenario-copy">
+              <strong>Multilingual Booking</strong>
+              <small>EN / ES / VI + SQLite WAL lock</small>
+            </span>
+          </button>
+          <button type="button" class="btn btn-scenario scenario-bargein" id="scenarioBargeInBtn" data-scenario="barge_in_interrupt">
+            <span class="scenario-num">2</span>
+            <span class="scenario-copy">
+              <strong>Mid-Sentence Barge-In</strong>
+              <small>Live interrupt frame &amp; TTS cut</small>
+            </span>
+          </button>
+          <button type="button" class="btn btn-scenario scenario-pci" id="scenarioPciBtn" data-scenario="pci_redaction">
+            <span class="scenario-num">3</span>
+            <span class="scenario-copy">
+              <strong>PCI / PHI Zero-Leak</strong>
+              <small>Luhn PAN / SSN / Secret scrub</small>
+            </span>
+          </button>
+          <button type="button" class="btn btn-scenario scenario-emergency" id="scenarioEmergencyBtn" data-scenario="emergency_escalation">
+            <span class="scenario-num">4</span>
+            <span class="scenario-copy">
+              <strong>Red-Flag Emergency</strong>
+              <small>EMERGENCY_ESCALATED + block LLM</small>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Direct Multilingual SQLite WAL Slot Picker -->
+      <div class="quick-book-card">
+        <div class="section-label">Live SQLite WAL Multilingual Slot Picker</div>
+        <div class="field-row">
+          <label>
+            Doctor &amp; Open Slot
+            <select id="quickSlotSelect" aria-label="Select open doctor slot"></select>
+          </label>
+          <label>
+            Voice Language
+            <select id="quickLangSelect" aria-label="Select booking language">
+              <option value="en-US">English (en-US)</option>
+              <option value="es-MX">Español (es-MX)</option>
+              <option value="vi-VN">Tiếng Việt (vi-VN)</option>
+            </select>
+          </label>
+        </div>
+        <div class="quick-book-actions">
+          <button type="button" class="btn btn-cyan btn-sm" id="btnBookSelectedSlot">Book Selected Slot via Voice WS</button>
+        </div>
+      </div>
 
       <div class="sim-config">
         <div class="field-row">
@@ -93,77 +152,65 @@
             Initial Language
             <select id="simLanguage">
               <option value="en-US">English (en-US)</option>
-              <option value="vi-VN">Tiếng Việt (vi-VN)</option>
               <option value="es-MX">Español (es-MX)</option>
+              <option value="vi-VN">Tiếng Việt (vi-VN)</option>
             </select>
           </label>
           <label class="checkbox-label">
             <input type="checkbox" id="simTtsToggle" />
-            <span>Speak replies (Browser TTS)</span>
+            <span>Browser TTS Audio</span>
           </label>
         </div>
       </div>
 
       <div class="sim-controls">
-        <button class="btn btn-success" id="btnStartCall">▶ Start Call (setup)</button>
-        <button class="btn btn-danger" id="btnEndCall" disabled>⏹ Hang Up</button>
-        <button class="btn btn-warning" id="btnBargeIn" disabled title="Simulate caller interrupting mid-sentence">⚡ Barge-In (interrupt)</button>
-      </div>
-
-      <div class="scenario-box">
-        <div class="section-label">One-Click Guided Demo Scenarios</div>
-        <div class="scenario-grid">
-          <button class="btn btn-scenario" data-scenario="booking_interrupt">📅 Book + Interrupt + Reschedule</button>
-          <button class="btn btn-scenario" data-scenario="emergency_triage">🚨 Chest Pain Emergency Handoff</button>
-          <button class="btn btn-scenario" data-scenario="rx_dtmf">💊 Rx Lookup + Pharmacy sendDigits</button>
-          <button class="btn btn-scenario" data-scenario="multilingual_vi">🌐 Live Switch EN → Tiếng Việt</button>
-        </div>
+        <button type="button" class="btn btn-success" id="btnStartCall">Start Call (setup)</button>
+        <button type="button" class="btn btn-danger" id="btnEndCall" disabled>Hang Up</button>
+        <button type="button" class="btn btn-warning" id="btnBargeIn" disabled title="Simulate caller interrupting mid-sentence">Barge-In Interrupt (cut TTS)</button>
       </div>
 
       <form class="prompt-form" id="promptForm">
         <input
           type="text"
           id="promptInput"
-          placeholder="Say something as the caller (e.g. 'Book Dr. Sarah Chen at 10:30 AM')..."
+          placeholder="Speak or type as caller (e.g. 'Book Dr. Sarah Chen at 10:30 AM')..."
           disabled
         />
-        <button type="button" class="btn btn-ghost" id="btnMic" disabled title="Speak via Browser Web Speech API">🎙️</button>
+        <button type="button" class="btn btn-ghost" id="btnMic" disabled title="Speak via Browser Web Speech API">Mic</button>
         <button type="submit" class="btn btn-primary" id="btnSendPrompt" disabled>Send</button>
       </form>
 
       <div class="live-stream-preview" id="liveStreamPreview">
-        <span class="stream-tag">ASSISTANT TTS STREAM</span>
-        <div id="liveStreamText" class="stream-text">Start a call or click any Guided Demo Scenario to see live token streaming...</div>
+        <div class="stream-header">
+          <span class="stream-tag">ASSISTANT TTS STREAM</span>
+          <span class="pill pill-muted" id="streamStatusPill">STANDBY</span>
+        </div>
+        <div id="liveStreamText" class="stream-text">Click any of the 4 Clinical Judge Scenarios or Start Call to watch real-time ConversationRelay streaming...</div>
       </div>
 
       <div class="keypad-section">
         <div class="section-label">Live DTMF Telephone Keypad (<code>type: "dtmf"</code>)</div>
         <div class="keypad-grid">
-          <button class="key-btn" data-digit="1" disabled><strong>1</strong><span>Slots</span></button>
-          <button class="key-btn" data-digit="2" disabled><strong>2</strong><span>Rx/Order</span></button>
-          <button class="key-btn" data-digit="3" disabled><strong>3</strong><span>EN/VI/ES</span></button>
-          <button class="key-btn" data-digit="4" disabled><strong>4</strong><span>Menu</span></button>
-          <button class="key-btn" data-digit="5" disabled><strong>5</strong><span>Menu</span></button>
-          <button class="key-btn" data-digit="6" disabled><strong>6</strong><span>Menu</span></button>
-          <button class="key-btn" data-digit="7" disabled><strong>7</strong><span>Menu</span></button>
-          <button class="key-btn" data-digit="8" disabled><strong>8</strong><span>Menu</span></button>
-          <button class="key-btn key-danger" data-digit="9" disabled><strong>9</strong><span>911 Triage</span></button>
-          <button class="key-btn" data-digit="*" disabled><strong>*</strong><span>Repeat</span></button>
-          <button class="key-btn key-amber" data-digit="0" disabled><strong>0</strong><span>Human</span></button>
-          <button class="key-btn key-cyan" data-digit="#" disabled><strong>#</strong><span>sendDigits</span></button>
+          <button type="button" class="key-btn" data-digit="1" disabled><strong>1</strong><span>Slots</span></button>
+          <button type="button" class="key-btn" data-digit="2" disabled><strong>2</strong><span>Rx/Order</span></button>
+          <button type="button" class="key-btn" data-digit="3" disabled><strong>3</strong><span>EN/VI/ES</span></button>
+          <button type="button" class="key-btn" data-digit="4" disabled><strong>4</strong><span>Menu</span></button>
+          <button type="button" class="key-btn" data-digit="5" disabled><strong>5</strong><span>Menu</span></button>
+          <button type="button" class="key-btn" data-digit="6" disabled><strong>6</strong><span>Menu</span></button>
+          <button type="button" class="key-btn" data-digit="7" disabled><strong>7</strong><span>Menu</span></button>
+          <button type="button" class="key-btn" data-digit="8" disabled><strong>8</strong><span>Menu</span></button>
+          <button type="button" class="key-btn key-danger" data-digit="9" disabled><strong>9</strong><span>911 Triage</span></button>
+          <button type="button" class="key-btn" data-digit="*" disabled><strong>*</strong><span>Repeat</span></button>
+          <button type="button" class="key-btn key-amber" data-digit="0" disabled><strong>0</strong><span>Human</span></button>
+          <button type="button" class="key-btn key-cyan" data-digit="#" disabled><strong>#</strong><span>sendDigits</span></button>
         </div>
       </div>
-
-      <details class="wire-details" open>
-        <summary>ConversationRelay Raw Wire Protocol (<code>/ws/conversation</code>)</summary>
-        <div class="wire-log" id="wireLog"></div>
-      </details>
     </section>
 
-    <!-- CENTER: Live Transcript & Calls Monitor -->
-    <section class="panel transcript-panel">
+    <!-- CENTER: Live Transcript, Clinical Safety Proof Panels & Calls Monitor -->
+    <section class="panel transcript-panel" aria-label="Live Call Transcript and Proof Panels">
       <div class="panel-header">
-        <h2>🎙️ Live Call Transcript &amp; Telemetry</h2>
+        <h2>Live Call Transcript &amp; Verification</h2>
         <div class="header-meta" id="selectedCallMeta">No call selected</div>
       </div>
 
@@ -175,24 +222,65 @@
         <span id="statStatus" class="pill">ACTIVE</span>
         <span id="statLang" class="pill pill-muted">en-US</span>
         <span id="statSeverity" class="pill pill-muted">routine</span>
+        <span id="statFlag" class="pill pill-danger hidden">EMERGENCY_ESCALATED</span>
         <span id="statConfidence" class="pill pill-muted">Confidence: 95%</span>
         <span id="statLatency" class="pill pill-muted">Avg: 0 ms</span>
         <span id="statInterrupts" class="pill pill-muted">Interrupts: 0</span>
+        <span id="statRedactions" class="pill pill-purple hidden">Redacted: 0</span>
+      </div>
+
+      <!-- Contextual Proof Card: PCI / PHI Side-by-Side Zero-Leak Verification -->
+      <div class="proof-card proof-pci hidden" id="pciProofCard">
+        <div class="proof-header">
+          <strong>PCI / PHI Zero-Leak Redaction Verification</strong>
+          <span class="pill pill-success" id="pciProofBadge">VERIFIED: 0 RAW SECRETS IN DB</span>
+        </div>
+        <div class="redaction-compare">
+          <div class="compare-box compare-raw">
+            <div class="compare-label">Caller Raw Input (Intercepted Client-Side)</div>
+            <div class="compare-body" id="pciRawText"></div>
+          </div>
+          <div class="compare-box compare-clean">
+            <div class="compare-label">Persisted SQLite DB Transcript (Fetched Live)</div>
+            <div class="compare-body" id="pciDbText"></div>
+          </div>
+        </div>
+        <div class="proof-meta" id="pciProofMeta"></div>
+      </div>
+
+      <!-- Contextual Proof Card: Mid-Sentence Barge-In / Interrupt -->
+      <div class="proof-card proof-bargein hidden" id="bargeInProofCard">
+        <div class="proof-header">
+          <strong>Live Mid-Sentence Barge-In Cut Proof</strong>
+          <span class="pill pill-amber" id="bargeInProofBadge">TTS CUT IMMEDIATELY</span>
+        </div>
+        <div class="proof-meta" id="bargeInProofSummary"></div>
+        <pre class="proof-json" id="bargeInFrameJson"></pre>
+      </div>
+
+      <!-- Contextual Proof Card: Red-Flag Emergency Escalation -->
+      <div class="proof-card proof-emergency hidden" id="emergencyProofCard">
+        <div class="proof-header">
+          <strong>Clinical Red-Flag Safety Reflex Proof</strong>
+          <span class="pill pill-danger" id="emergencyProofBadge">EMERGENCY_ESCALATED · LLM BOOKING BLOCKED</span>
+        </div>
+        <div class="proof-meta" id="emergencyProofSummary"></div>
+        <pre class="proof-json" id="emergencyHandoffJson"></pre>
       </div>
 
       <div class="transcript-feed" id="transcriptFeed">
         <div class="empty-state">
-          Start a call on the left or run a Guided Demo Scenario to watch real-time ConversationRelay transcripts, tool calls, barge-in cutoffs, and turn latency appear here.
+          Click any of the 4 Clinical Judge Scenarios on the left to watch live multilingual bookings, mid-sentence barge-in cuts, PCI/PHI zero-leak redaction, and red-flag emergency escalation appear here in real time.
         </div>
       </div>
     </section>
 
-    <!-- RIGHT: Tool Calls, SQLite Appointments & Escalations -->
-    <section class="panel inspector-panel">
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="tools">🛠️ Tool Calls</button>
-        <button class="tab-btn" data-tab="schedule">📅 SQLite Schedule</button>
-        <button class="tab-btn" data-tab="escalations">🚨 Escalations &amp; SMS</button>
+    <!-- RIGHT: Tool Calls, SQLite WAL Schedule & Escalations -->
+    <section class="panel inspector-panel" aria-label="Tools, SQLite Schedule, and Escalations">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="tools" role="tab" aria-selected="true">Tool Calls</button>
+        <button type="button" class="tab-btn" data-tab="schedule" role="tab" aria-selected="false">SQLite WAL</button>
+        <button type="button" class="tab-btn" data-tab="escalations" role="tab" aria-selected="false">Escalations &amp; SMS</button>
       </div>
 
       <div class="tab-pane active" id="tab-tools">
@@ -202,16 +290,16 @@
       </div>
 
       <div class="tab-pane" id="tab-schedule">
-        <div class="section-label">Booked Appointments (UNIQUE Slot Locked)</div>
+        <div class="section-label">Booked Appointments (SQLite UNIQUE Slot Lock)</div>
         <div class="list-stack" id="appointmentsList"></div>
-        <div class="section-label mt-16">Open Clinic Slots</div>
+        <div class="section-label mt-16">Open Clinic Slots (Click to Select in Simulator)</div>
         <div class="slots-grid" id="openSlotsGrid"></div>
         <div class="section-label mt-16">Seeded Prescriptions &amp; Logistics Orders</div>
         <div class="list-stack" id="ordersList"></div>
       </div>
 
       <div class="tab-pane" id="tab-escalations">
-        <div class="section-label">Priority Handoff Tickets (Non-PCI)</div>
+        <div class="section-label">Priority Escalation Tickets (Non-PCI)</div>
         <div class="list-stack" id="escalationsList">
           <div class="empty-state">No escalations triggered.</div>
         </div>
@@ -223,15 +311,50 @@
     </section>
   </main>
 
+  <!-- FULL-WIDTH: Live ConversationRelay WebSocket Wire Frame Inspector -->
+  <section class="wire-deck" aria-label="Live ConversationRelay WebSocket Wire Frame Inspector">
+    <div class="wire-deck-header">
+      <div>
+        <h2>Live ConversationRelay WebSocket Wire Frame Inspector (<code>/ws/conversation</code>)</h2>
+        <p class="panel-hint">Exact bidirectional Twilio ConversationRelay protocol frames: <code>setup</code>, <code>prompt</code>, <code>interrupt</code>, <code>text</code>, <code>language</code>, <code>dtmf</code>, <code>sendDigits</code>, and <code>end</code>.</p>
+      </div>
+      <div class="wire-counters">
+        <span class="pill pill-muted" id="wireCountTotal">0 frames</span>
+        <span class="pill pill-tx" id="wireCountTx">TX: 0</span>
+        <span class="pill pill-rx" id="wireCountRx">RX: 0</span>
+        <span class="pill pill-amber" id="wireCountInterrupt">interrupt: 0</span>
+        <span class="pill pill-danger" id="wireCountEnd">end: 0</span>
+        <button type="button" class="btn btn-ghost btn-xs" id="btnCopyWire">Copy JSON Trace</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="btnClearWire">Clear</button>
+      </div>
+    </div>
+
+    <div class="wire-filters" id="wireFilters">
+      <button type="button" class="filter-chip active" data-frame-filter="all">All</button>
+      <button type="button" class="filter-chip" data-frame-filter="setup">setup</button>
+      <button type="button" class="filter-chip" data-frame-filter="prompt">prompt</button>
+      <button type="button" class="filter-chip" data-frame-filter="interrupt">interrupt</button>
+      <button type="button" class="filter-chip" data-frame-filter="text">text</button>
+      <button type="button" class="filter-chip" data-frame-filter="language">language</button>
+      <button type="button" class="filter-chip" data-frame-filter="dtmf">dtmf</button>
+      <button type="button" class="filter-chip" data-frame-filter="sendDigits">sendDigits</button>
+      <button type="button" class="filter-chip" data-frame-filter="end">end</button>
+    </div>
+
+    <div class="wire-log" id="wireLog">
+      <div class="empty-state">No WebSocket frames captured yet. Start a call or run a scenario to inspect exact ConversationRelay JSON frames.</div>
+    </div>
+  </section>
+
   <!-- Outbound Call Trigger Modal (for Judges & Operators) -->
-  <div class="modal-backdrop hidden" id="outboundModal">
+  <div class="modal-backdrop hidden" id="outboundModal" role="dialog" aria-modal="true" aria-labelledby="outboundModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>📞 Outbound Voice AI Call Trigger</h3>
-        <button class="btn btn-ghost btn-xs" id="closeOutboundBtn">✕</button>
+        <h3 id="outboundModalTitle">Outbound Voice AI Call Trigger</h3>
+        <button type="button" class="btn btn-ghost btn-xs" id="closeOutboundBtn" aria-label="Close modal">Close</button>
       </div>
       <p class="panel-hint">
-        Triggers <code>POST /api/calls/outbound</code>. With Twilio credentials in <code>.env</code>, Twilio calls the target phone immediately and connects to CareRelay; without credentials, logs a simulated outbound session cleanly.
+        Invokes <code>POST /api/calls/outbound</code>. With Twilio credentials in <code>.env</code>, Twilio dials the target phone and connects straight to CareRelay; without credentials, logs a simulated outbound session cleanly.
       </p>
       <form id="outboundForm">
         <label>
@@ -246,8 +369,8 @@
           Language
           <select id="outboundLang">
             <option value="en-US">English (en-US)</option>
-            <option value="vi-VN">Tiếng Việt (vi-VN)</option>
             <option value="es-MX">Español (es-MX)</option>
+            <option value="vi-VN">Tiếng Việt (vi-VN)</option>
           </select>
         </label>
         <div class="modal-footer">

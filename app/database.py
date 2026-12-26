@@ -127,6 +127,8 @@ class CareRelayDatabase:
                         turn_count INTEGER DEFAULT 0,
                         avg_latency_ms REAL DEFAULT 0.0,
                         llm_provider TEXT DEFAULT 'local',
+                        clinical_flag TEXT DEFAULT '',
+                        redactions_blocked INTEGER DEFAULT 0,
                         handoff_data TEXT,
                         started_at TEXT NOT NULL,
                         ended_at TEXT
@@ -199,6 +201,7 @@ class CareRelayDatabase:
                         target_queue TEXT NOT NULL,
                         reason TEXT NOT NULL,
                         summary TEXT NOT NULL,
+                        clinical_flag TEXT DEFAULT '',
                         handoff_json TEXT NOT NULL,
                         status TEXT NOT NULL DEFAULT 'open',
                         created_at TEXT NOT NULL
@@ -216,8 +219,17 @@ class CareRelayDatabase:
                     );
                     """
                 )
+                self._ensure_column(conn, "calls", "clinical_flag", "TEXT DEFAULT ''")
+                self._ensure_column(conn, "calls", "redactions_blocked", "INTEGER DEFAULT 0")
+                self._ensure_column(conn, "escalations", "clinical_flag", "TEXT DEFAULT ''")
             finally:
                 self._close_if_transient(conn)
+
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def seed_defaults(self) -> None:
         with self._lock:
@@ -340,6 +352,8 @@ class CareRelayDatabase:
             "interrupt_count",
             "turn_count",
             "avg_latency_ms",
+            "clinical_flag",
+            "redactions_blocked",
             "handoff_data",
             "ended_at",
             "caller_name",
@@ -355,6 +369,26 @@ class CareRelayDatabase:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(f"UPDATE calls SET {set_clause} WHERE call_sid = ?", values)
+                row = conn.execute("SELECT * FROM calls WHERE call_sid = ?", (call_sid,)).fetchone()
+                conn.execute("COMMIT")
+                return dict(row) if row else None
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                self._close_if_transient(conn)
+
+    def increment_call_redactions(self, call_sid: str, count: int) -> dict[str, Any] | None:
+        if count <= 0:
+            return self.get_call(call_sid)
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "UPDATE calls SET redactions_blocked = COALESCE(redactions_blocked, 0) + ? WHERE call_sid = ?",
+                    (int(count), call_sid),
+                )
                 row = conn.execute("SELECT * FROM calls WHERE call_sid = ?", (call_sid,)).fetchone()
                 conn.execute("COMMIT")
                 return dict(row) if row else None
@@ -881,9 +915,11 @@ class CareRelayDatabase:
         reason: str,
         summary: str,
         handoff_payload: dict[str, Any],
+        clinical_flag: str = "",
     ) -> dict[str, Any]:
         now = utc_now_iso()
         ticket_id = f"ESC-{secrets.randbelow(9000) + 1000}"
+        effective_flag = clinical_flag or ("EMERGENCY_ESCALATED" if severity == "emergency" else "HUMAN_HANDOFF")
         handoff_json = json.dumps(handoff_payload, ensure_ascii=False)
         with self._lock:
             conn = self._connect()
@@ -893,8 +929,8 @@ class CareRelayDatabase:
                     """
                     INSERT INTO escalations (
                         ticket_id, call_sid, caller_phone, severity, target_queue,
-                        reason, summary, handoff_json, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
+                        reason, summary, clinical_flag, handoff_json, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
                     """,
                     (
                         ticket_id,
@@ -904,13 +940,14 @@ class CareRelayDatabase:
                         target_queue,
                         reason,
                         summary,
+                        effective_flag,
                         handoff_json,
                         now,
                     ),
                 )
                 conn.execute(
-                    "UPDATE calls SET status = 'escalated', severity = ?, handoff_data = ? WHERE call_sid = ?",
-                    (severity, handoff_json, call_sid),
+                    "UPDATE calls SET status = 'escalated', severity = ?, clinical_flag = ?, handoff_data = ? WHERE call_sid = ?",
+                    (severity, effective_flag, handoff_json, call_sid),
                 )
                 conn.execute("COMMIT")
                 return {
@@ -921,6 +958,7 @@ class CareRelayDatabase:
                     "target_queue": target_queue,
                     "reason": reason,
                     "summary": summary,
+                    "clinical_flag": effective_flag,
                     "handoff_payload": handoff_payload,
                     "status": "open",
                     "created_at": now,
@@ -1020,6 +1058,12 @@ class CareRelayDatabase:
                 interrupts_total = conn.execute(
                     "SELECT COALESCE(SUM(interrupt_count), 0) FROM calls"
                 ).fetchone()[0]
+                redactions_total = conn.execute(
+                    "SELECT COALESCE(SUM(redactions_blocked), 0) FROM calls"
+                ).fetchone()[0]
+                emergency_flagged = conn.execute(
+                    "SELECT COUNT(*) FROM calls WHERE clinical_flag = 'EMERGENCY_ESCALATED'"
+                ).fetchone()[0]
                 avg_latency_row = conn.execute(
                     "SELECT AVG(latency_ms) FROM transcript_turns WHERE role = 'assistant' AND latency_ms IS NOT NULL"
                 ).fetchone()[0]
@@ -1031,7 +1075,9 @@ class CareRelayDatabase:
                     "open_slots": int(open_slots),
                     "total_escalations": int(escalations_count),
                     "emergency_alerts": int(emergency_count),
+                    "emergency_escalated_calls": int(emergency_flagged),
                     "barge_in_interrupts": int(interrupts_total),
+                    "redactions_blocked": int(redactions_total),
                     "avg_turn_latency_ms": round(float(avg_latency_row or 0.0), 1),
                     "total_tool_calls": int(tool_count),
                 }

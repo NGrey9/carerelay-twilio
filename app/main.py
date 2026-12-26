@@ -20,9 +20,23 @@ from app.security import reconstruct_external_url, validate_twilio_signature
 from app.session import ConversationRelaySession
 from app.telemetry import DashboardHub
 from app.tools import CareRelayToolExecutor
+from app.triage import redact_pci
 from app.twilio_client import TwilioRestClient
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+STRICT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "font-src 'self'; "
+    "connect-src 'self' ws: wss:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
 
 
 def _xml_attr(value: str) -> str:
@@ -133,7 +147,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        version="1.0.0",
+        version="1.1.0",
         description="CareRelay — Multilingual Voice AI Receptionist & Emergency Triage Agent on Twilio ConversationRelay",
     )
     app.add_middleware(
@@ -143,6 +157,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def attach_security_headers(request: Request, call_next: Any) -> Response:
+        response: Response = await call_next(request)
+        response.headers["Content-Security-Policy"] = STRICT_CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "geolocation=(), camera=()"
+        return response
 
     app.state.settings = settings
     app.state.db = db
@@ -245,9 +269,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if handoff_parsed and handoff_parsed.get("severity") in ("urgent", "emergency")
                 else "completed"
             )
+            c_flag = ""
+            if handoff_parsed:
+                c_flag = str(handoff_parsed.get("clinicalFlag") or "")
+                if not c_flag and handoff_parsed.get("severity") == "emergency":
+                    c_flag = "EMERGENCY_ESCALATED"
             updated = db.update_call(
                 call_sid,
                 status=new_status,
+                clinical_flag=c_flag or None,
                 handoff_data=handoff_raw or None,
                 ended_at=utc_now_iso(),
             )
@@ -369,11 +399,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     @app.post("/api/appointments")
     async def create_appointment(payload: BookAppointmentRequest) -> JSONResponse:
         res = db.book_appointment(
-            patient_name=payload.patient_name,
+            patient_name=redact_pci(payload.patient_name),
             caller_phone=payload.caller_phone,
             provider=payload.provider,
             slot_start=payload.slot_start,
-            reason=payload.reason,
+            reason=redact_pci(payload.reason),
             call_sid=payload.call_sid,
         )
         status_code = 201 if res.get("booked") else 409

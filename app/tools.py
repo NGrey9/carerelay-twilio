@@ -128,6 +128,17 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 ]
 
 
+def _sanitize_value(value: Any) -> Any:
+    """Recursively redact PCI/PHI strings before persisting tool arguments or audit logs."""
+    if isinstance(value, str):
+        return redact_pci(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_value(v) for v in value]
+    return value
+
+
 class CareRelayToolExecutor:
     """Executes constrained domain tools with audit logging and latency tracking."""
 
@@ -228,15 +239,22 @@ class CareRelayToolExecutor:
                 severity = str(arguments.get("severity") or "urgent")
                 if severity not in ("routine", "urgent", "emergency"):
                     severity = "urgent"
+                clinical_flag = str(
+                    arguments.get("clinical_flag")
+                    or ("EMERGENCY_ESCALATED" if severity == "emergency" else "HUMAN_HANDOFF")
+                )
                 target_queue = str(
                     arguments.get("target_queue")
                     or ("emergency_triage_nurse" if severity == "emergency" else "clinic_care_team")
                 )
                 reason = redact_pci(str(arguments.get("reason") or "caller_requested_escalation"))
                 summary = redact_pci(str(arguments.get("summary") or "Caller escalated to live operator."))
+                booking_blocked = severity == "emergency" or clinical_flag == "EMERGENCY_ESCALATED"
                 handoff_payload = {
                     "reason": reason,
                     "severity": severity,
+                    "clinicalFlag": clinical_flag,
+                    "bookingBlocked": booking_blocked,
                     "targetQueue": target_queue,
                     "summary": summary,
                     "callSid": call_sid,
@@ -250,12 +268,15 @@ class CareRelayToolExecutor:
                     reason=reason,
                     summary=summary,
                     handoff_payload=handoff_payload,
+                    clinical_flag=clinical_flag,
                 )
                 handoff_payload["ticketId"] = ticket["ticket_id"]
                 result = {
                     "escalated": True,
                     "ticket_id": ticket["ticket_id"],
                     "severity": severity,
+                    "clinical_flag": clinical_flag,
+                    "booking_blocked": booking_blocked,
                     "target_queue": target_queue,
                     "handoff_payload": handoff_payload,
                 }
@@ -281,17 +302,18 @@ class CareRelayToolExecutor:
             result = {"error": str(exc)}
 
         latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        safe_args = _sanitize_value(arguments)
         self.db.record_tool_call(
             call_sid=call_sid,
             tool_name=tool_name,
-            arguments=arguments,
+            arguments=safe_args,
             result=result,
             success=success,
             latency_ms=latency_ms,
         )
         return ToolExecutionResult(
             tool_name=tool_name,
-            arguments=arguments,
+            arguments=safe_args,
             result=result,
             success=success,
             latency_ms=latency_ms,

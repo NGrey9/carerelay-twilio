@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.telemetry import DashboardHub
 from app.tools import SUPPORTED_LANGUAGES, CareRelayToolExecutor
+from app.triage import redact_sensitive
 
 LANGUAGE_CYCLE = ["en-US", "vi-VN", "es-MX"]
 
@@ -69,6 +70,10 @@ class ConversationRelaySession:
             language=settings.twilio_default_language,
         )
         self._active_stream_task: asyncio.Task[None] | None = None
+        self._active_stream_total_chunks: int = 0
+        self._active_stream_sent_chunks: int = 0
+        self._active_stream_full_text: str = ""
+        self._stream_delay_ms: int = settings.stream_token_delay_ms
         self._ws_send_lock = asyncio.Lock()
         self._ended = False
 
@@ -140,6 +145,13 @@ class ConversationRelaySession:
         self.memory.caller_name = event.callerName or str(event.customParameters.get("callerName") or "")
         self.memory.language = language
 
+        demo_delay = event.customParameters.get("demoStreamDelayMs")
+        if demo_delay is not None:
+            try:
+                self._stream_delay_ms = max(0, min(200, int(demo_delay)))
+            except (TypeError, ValueError):
+                pass
+
         call = self.db.upsert_call(
             call_sid=call_sid,
             session_id=event.sessionId,
@@ -170,38 +182,75 @@ class ConversationRelaySession:
         )
 
     async def _handle_prompt(self, event: PromptEvent) -> None:
-        utterance = event.voicePrompt.strip()
-        if not utterance:
+        raw_utterance = event.voicePrompt.strip()
+        if not raw_utterance:
             return
 
         # Cancel any lingering previous stream before answering the new caller turn
         await self._cancel_active_stream()
 
+        # Zero-leak PCI / PHI scrubbing BEFORE touching memory, SQLite, dashboard hub, or LLM
+        redaction = redact_sensitive(raw_utterance)
+        clean_utterance = redaction.clean_text
+
         started = time.perf_counter()
-        self.memory.messages.append({"role": "user", "content": utterance})
+        self.memory.messages.append({"role": "user", "content": clean_utterance})
+        updated_call = None
+        if redaction.redacted:
+            updated_call = self.db.increment_call_redactions(
+                self.memory.call_sid,
+                redaction.redaction_count,
+            )
+
         user_turn = self.db.add_transcript_turn(
             call_sid=self.memory.call_sid,
             role="caller",
             event_type="prompt",
-            content=utterance,
-            metadata={"lang": event.lang or self.memory.language, "last": event.last},
+            content=clean_utterance,
+            metadata={
+                "lang": event.lang or self.memory.language,
+                "last": event.last,
+                "redacted": redaction.redacted,
+                "redaction_categories": redaction.categories,
+                "redaction_count": redaction.redaction_count,
+                "luhn_cards_blocked": redaction.luhn_cards_blocked,
+            },
         )
         await self.hub.broadcast(
             "transcript_turn",
-            {"call_sid": self.memory.call_sid, "turn": user_turn},
+            {
+                "call_sid": self.memory.call_sid,
+                "turn": user_turn,
+                "call": updated_call,
+                "metrics": self.db.get_dashboard_metrics(),
+            },
         )
+        if redaction.redacted:
+            await self.hub.broadcast(
+                "pci_redaction",
+                {
+                    "call_sid": self.memory.call_sid,
+                    "clean_content": clean_utterance,
+                    "categories": redaction.categories,
+                    "redaction_count": redaction.redaction_count,
+                    "luhn_cards_blocked": redaction.luhn_cards_blocked,
+                    "metrics": self.db.get_dashboard_metrics(),
+                },
+            )
 
-        plan = await self.orchestrator.handle_utterance(utterance, self.memory)
+        plan = await self.orchestrator.handle_utterance(clean_utterance, self.memory)
         latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
         await self._execute_turn_plan(plan, latency_ms)
 
     async def _execute_turn_plan(self, plan: AgentTurnPlan, latency_ms: float) -> None:
-        # Update call confidence & severity
+        # Update call confidence, severity & clinical flag
         call_updates: dict[str, Any] = {
             "confidence": plan.confidence,
             "severity": plan.severity,
             "language": self.memory.language,
         }
+        if plan.clinical_flag:
+            call_updates["clinical_flag"] = plan.clinical_flag
         updated_call = self.db.update_call(self.memory.call_sid, **call_updates)
 
         # Broadcast every tool call executed during this turn
@@ -224,9 +273,12 @@ class ConversationRelaySession:
                     {
                         "call_sid": self.memory.call_sid,
                         "severity": plan.severity,
+                        "clinical_flag": tr.result.get("clinical_flag", plan.clinical_flag),
+                        "booking_blocked": bool(tr.result.get("booking_blocked", plan.booking_blocked)),
                         "ticket_id": tr.result.get("ticket_id"),
                         "summary": tr.result.get("handoff_payload", {}).get("summary", ""),
                         "target_queue": tr.result.get("target_queue"),
+                        "handoff_payload": tr.result.get("handoff_payload", {}),
                     },
                 )
 
@@ -251,6 +303,8 @@ class ConversationRelaySession:
                 "provider": plan.provider_used,
                 "confidence": plan.confidence,
                 "severity": plan.severity,
+                "clinical_flag": plan.clinical_flag,
+                "booking_blocked": plan.booking_blocked,
             },
         )
         await self.hub.broadcast(
@@ -264,7 +318,7 @@ class ConversationRelaySession:
         )
 
         # 3. Stream text tokens inside a cancellable asyncio task (or await directly when ending / zero delay)
-        delay_sec = self.settings.stream_token_delay_ms / 1000.0
+        delay_sec = self._stream_delay_ms / 1000.0
         if delay_sec <= 0 or plan.end_handoff is not None:
             await self._stream_response_frames(plan, delay_sec=delay_sec)
         else:
@@ -274,19 +328,29 @@ class ConversationRelaySession:
 
     async def _stream_response_frames(self, plan: AgentTurnPlan, *, delay_sec: float) -> None:
         chunks = chunk_for_voice_stream(plan.spoken_text)
-        if not chunks:
-            await self._send_json(OutgoingTextToken(token="", last=True, interruptible=True).model_dump())
-        else:
-            for idx, chunk in enumerate(chunks):
-                is_last = idx == len(chunks) - 1
-                frame = OutgoingTextToken(
-                    token=chunk,
-                    last=is_last,
-                    interruptible=(plan.severity != "emergency"),
-                ).model_dump()
-                await self._send_json(frame)
-                if not is_last and delay_sec > 0:
-                    await asyncio.sleep(delay_sec)
+        self._active_stream_total_chunks = len(chunks)
+        self._active_stream_sent_chunks = 0
+        self._active_stream_full_text = plan.spoken_text
+        try:
+            if not chunks:
+                await self._send_json(OutgoingTextToken(token="", last=True, interruptible=True).model_dump())
+            else:
+                for idx, chunk in enumerate(chunks):
+                    is_last = idx == len(chunks) - 1
+                    frame = OutgoingTextToken(
+                        token=chunk,
+                        last=is_last,
+                        interruptible=(plan.severity != "emergency"),
+                    ).model_dump()
+                    await self._send_json(frame)
+                    self._active_stream_sent_chunks = idx + 1
+                    if not is_last and delay_sec > 0:
+                        await asyncio.sleep(delay_sec)
+        finally:
+            if self._active_stream_sent_chunks >= self._active_stream_total_chunks:
+                self._active_stream_total_chunks = 0
+                self._active_stream_sent_chunks = 0
+                self._active_stream_full_text = ""
 
         # Emit ConversationRelay `sendDigits` if requested (e.g., dialing internal pharmacy extension)
         if plan.send_digits:
@@ -335,10 +399,18 @@ class ConversationRelaySession:
 
     async def _handle_interrupt(self, event: InterruptEvent) -> None:
         """Handle real-time caller barge-in: cancel TTS stream and truncate memory to heard prefix."""
+        was_streaming = bool(self._active_stream_task and not self._active_stream_task.done())
+        chunks_total = self._active_stream_total_chunks
+        chunks_sent = self._active_stream_sent_chunks
+        chunks_cancelled = max(0, chunks_total - chunks_sent) if was_streaming else 0
+
         await self._cancel_active_stream()
+        self._active_stream_total_chunks = 0
+        self._active_stream_sent_chunks = 0
+        self._active_stream_full_text = ""
 
         self.memory.interrupt_count += 1
-        heard = event.utteranceUntilInterrupt.strip()
+        heard = redact_sensitive(event.utteranceUntilInterrupt.strip()).clean_text
         duration_ms = event.effective_duration_ms
 
         # Truncate the last assistant turn in memory to ONLY what the caller actually heard
@@ -351,14 +423,23 @@ class ConversationRelaySession:
             self.memory.call_sid,
             interrupt_count=self.memory.interrupt_count,
         )
+        cut_detail = (
+            f" · cut {chunks_cancelled}/{chunks_total} unsent TTS chunks immediately"
+            if was_streaming and chunks_total > 0
+            else ""
+        )
         turn = self.db.add_transcript_turn(
             call_sid=self.memory.call_sid,
             role="system",
             event_type="interrupt",
-            content=f"Caller barged in after {duration_ms}ms (heard: \"{heard or 'none'}\")",
+            content=f"Caller barged in after {duration_ms}ms (heard: \"{heard or 'none'}\"){cut_detail}",
             metadata={
                 "utteranceUntilInterrupt": heard,
                 "durationMs": duration_ms,
+                "tts_cut_immediately": was_streaming,
+                "chunks_sent": chunks_sent,
+                "chunks_total": chunks_total,
+                "chunks_cancelled": chunks_cancelled,
             },
         )
         await self.hub.broadcast(
@@ -367,6 +448,10 @@ class ConversationRelaySession:
                 "call_sid": self.memory.call_sid,
                 "turn": turn,
                 "call": updated_call,
+                "tts_cut_immediately": was_streaming,
+                "chunks_sent": chunks_sent,
+                "chunks_total": chunks_total,
+                "chunks_cancelled": chunks_cancelled,
                 "metrics": self.db.get_dashboard_metrics(),
             },
         )

@@ -12,7 +12,7 @@ import httpx
 from app.config import Settings
 from app.models import ToolExecutionResult
 from app.tools import SUPPORTED_LANGUAGES, TOOL_DEFINITIONS, CareRelayToolExecutor
-from app.triage import assess_triage, detect_language_preference, redact_pci
+from app.triage import assess_triage, detect_language_preference, redact_pci, redact_sensitive
 
 
 @dataclass
@@ -28,6 +28,7 @@ class ConversationMemory:
     last_confirmation_code: str | None = None
     pending_intent: str | None = None
     interrupt_count: int = 0
+    emergency_escalated: bool = False
 
 
 @dataclass
@@ -39,6 +40,8 @@ class AgentTurnPlan:
     confidence: float = 0.94
     severity: str = "routine"
     provider_used: str = "local"
+    clinical_flag: str = ""
+    booking_blocked: bool = False
     switch_language: dict[str, str] | None = None
     send_digits: str | None = None
     end_handoff: dict[str, Any] | None = None
@@ -126,6 +129,7 @@ def _extract_patient_name(text: str, default_name: str) -> str:
     stopwords = {
         "a", "an", "the", "my", "tomorrow", "today", "dr", "doctor", "appointment",
         "general", "cardiology", "urgent", "me", "booking", "checkup", "this",
+        "tôi", "mình", "bạn", "mí", "usted", "el", "la", "una", "un", "lịch", "khám", "cita",
     }
     for pat in patterns:
         match = pat.search(text)
@@ -593,7 +597,33 @@ class DeterministicLocalEngine:
                 },
             )
 
-        # 9. General greeting / helpful guidance
+        # 9. PCI / PHI Redaction Privacy Confirmation (when caller shared sensitive info without another intent)
+        if "[REDACTED-" in utterance:
+            spoken = {
+                "vi-VN": (
+                    "Để bảo mật thông tin PCI và PHI của bạn, CareRelay đã tự động che toàn bộ số thẻ, mã bảo mật, "
+                    "số định danh và mật khẩu trước khi lưu hệ thống. Bạn vui lòng không đọc mật khẩu hay số thẻ qua điện thoại. "
+                    "Tôi có thể giúp bạn đặt lịch khám hoặc kiểm tra đơn thuốc như R X 4 0 9 1."
+                ),
+                "es-MX": (
+                    "Por su seguridad PCI y PHI, CareRelay redactó automáticamente sus datos sensibles antes de guardarlos. "
+                    "Por favor no comparta tarjetas ni contraseñas por voz. Puedo ayudarle con citas o recetas como R X 4 0 9 1."
+                ),
+                "en-US": (
+                    "For your privacy and PCI compliance, I automatically redacted your payment card, SSN, CVV, and secret details "
+                    "before storing anything in our database or passing text to any AI model. Please avoid reading card numbers or passwords aloud. "
+                    "How else can I help with appointments or prescriptions like R X 4 0 9 1?"
+                ),
+            }[lang]
+            return AgentTurnPlan(
+                spoken_text=spoken,
+                tool_results=tool_results,
+                confidence=0.98,
+                provider_used="local",
+                switch_language=switch_lang_payload,
+            )
+
+        # 10. General greeting / helpful guidance
         spoken = {
             "vi-VN": (
                 f"Xin chào! Tôi là trợ lý thoại AI của {self.settings.clinic_name}. "
@@ -851,10 +881,15 @@ class DualBrainAgentOrchestrator:
         self.gemini_adapter = GeminiAdapter(settings, tools)
 
     async def handle_utterance(self, utterance: str, memory: ConversationMemory) -> AgentTurnPlan:
+        # Step 0: Zero-Leak PCI/PHI Redaction before triage, storage, or any LLM call
+        redaction = redact_sensitive(utterance)
+        clean_utterance = redaction.clean_text
+
         # Step 1: <1ms Deterministic Emergency Red-Flag Pre-Screener (never delayed by LLM)
-        detected_lang = detect_language_preference(utterance, memory.language)
-        triage = assess_triage(utterance)
-        if triage.is_emergency:
+        detected_lang = detect_language_preference(clean_utterance, memory.language)
+        triage = assess_triage(clean_utterance)
+        if triage.is_emergency or memory.emergency_escalated:
+            memory.emergency_escalated = True
             tool_results: list[ToolExecutionResult] = []
             switch_lang_payload: dict[str, str] | None = None
             if detected_lang:
@@ -872,14 +907,21 @@ class DualBrainAgentOrchestrator:
                         "transcriptionLanguage": SUPPORTED_LANGUAGES[detected_lang]["transcriptionLanguage"],
                     }
 
+            esc_reason = triage.category if triage.is_emergency else "emergency_escalated_booking_blocked"
+            esc_summary = (
+                triage.summary
+                if triage.is_emergency
+                else f"EMERGENCY_ESCALATED lock active; routine LLM scheduling blocked: {clean_utterance[:160]}"
+            )
             esc_res = await self.tools.execute(
                 call_sid=memory.call_sid,
                 caller_phone=memory.caller_phone,
                 tool_name="escalate_to_human",
                 arguments={
                     "severity": "emergency",
-                    "reason": triage.category,
-                    "summary": triage.summary,
+                    "clinical_flag": "EMERGENCY_ESCALATED",
+                    "reason": esc_reason,
+                    "summary": esc_summary,
                     "target_queue": "emergency_triage_nurse",
                 },
             )
@@ -888,39 +930,52 @@ class DualBrainAgentOrchestrator:
             spoken = {
                 "vi-VN": (
                     f"Cảnh báo khẩn cấp: nếu bạn đang nguy hiểm tính mạng, hãy gọi cấp cứu 1 1 5 ngay lập tức. "
-                    f"Tôi đã lập phiếu khẩn cấp {ticket_id} và đang nối máy trực tiếp tới y tá trực cấp cứu ngay bây giờ."
+                    f"Hệ thống đã khóa đặt lịch thường, gắn cờ EMERGENCY_ESCALATED với mã {ticket_id} và đang nối máy trực tiếp tới y tá trực cấp cứu ngay bây giờ."
                 ),
                 "es-MX": (
                     f"Alerta de emergencia: si corre peligro inmediato, llame al 9 1 1 ahora mismo. "
-                    f"He abierto el boleto urgente {ticket_id} y le estoy conectando con nuestra enfermera de triaje de inmediato."
+                    f"Se bloqueó la reserva de citas de rutina, activé la bandera EMERGENCY_ESCALATED con el boleto {ticket_id} y le conecto con la enfermera de emergencia de inmediato."
                 ),
                 "en-US": (
                     f"This sounds like a medical emergency. If you are in immediate danger, please hang up and call 9 1 1 right away. "
-                    f"I have flagged urgent triage ticket {ticket_id} with your symptoms and I am transferring you to our on-call emergency nurse right now."
+                    f"Routine appointment booking has been blocked, I have logged EMERGENCY_ESCALATED ticket {ticket_id} with your symptoms, "
+                    f"and I am transferring you to our on-call emergency triage nurse right now."
                 ),
             }[memory.language]
             return AgentTurnPlan(
                 spoken_text=spoken,
                 tool_results=tool_results,
-                confidence=triage.confidence,
+                confidence=triage.confidence if triage.is_emergency else 0.99,
                 severity="emergency",
+                clinical_flag="EMERGENCY_ESCALATED",
+                booking_blocked=True,
                 provider_used="safety_reflex",
                 switch_language=switch_lang_payload,
                 end_handoff=esc_res.result.get("handoff_payload"),
             )
 
-        # Step 2: Route to configured LLM adapter with graceful resilience fallback to Local Engine
+        # Step 2: Route sanitized utterance to configured LLM adapter with graceful resilience fallback to Local Engine
         provider = self.settings.resolved_llm_provider()
         if provider == "openai":
             try:
-                return await self.openai_adapter.process_turn(utterance, memory)
+                plan = await self.openai_adapter.process_turn(clean_utterance, memory)
             except Exception:
-                return await self.local_engine.process_turn(utterance, memory)
-
-        if provider == "gemini":
+                plan = await self.local_engine.process_turn(clean_utterance, memory)
+        elif provider == "gemini":
             try:
-                return await self.gemini_adapter.process_turn(utterance, memory)
+                plan = await self.gemini_adapter.process_turn(clean_utterance, memory)
             except Exception:
-                return await self.local_engine.process_turn(utterance, memory)
+                plan = await self.local_engine.process_turn(clean_utterance, memory)
+        else:
+            plan = await self.local_engine.process_turn(clean_utterance, memory)
 
-        return await self.local_engine.process_turn(utterance, memory)
+        had_redaction = redaction.redacted or ("[REDACTED-" in clean_utterance)
+        if had_redaction and "redacted" not in plan.spoken_text.lower() and "che" not in plan.spoken_text.lower() and "redactó" not in plan.spoken_text.lower():
+            prefix = {
+                "vi-VN": "Lưu ý bảo mật: tôi đã tự động che thông tin thẻ và mật khẩu nhạy cảm trước khi lưu. ",
+                "es-MX": "Aviso de seguridad: redacté automáticamente sus datos sensibles antes de guardarlos. ",
+                "en-US": "For your security, I automatically redacted your sensitive card, SSN, or secret details before saving anything. ",
+            }[memory.language]
+            plan.spoken_text = prefix + plan.spoken_text
+
+        return plan
