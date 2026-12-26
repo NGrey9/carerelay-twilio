@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CareRelay — Twilio ConversationRelay Live Operator Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23080d18' stroke='%2322d3ee' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%2322d3ee'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>CareRelay <span class="badge-accent">ConversationRelay</span></h1>
+        <p class="subtitle" id="clinicName">Harbor Health Clinic — Multilingual Voice AI Receptionist &amp; Emergency Triage</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="pill pill-ws" id="dashboardWsStatus">● Connecting...</span>
+      <span class="pill pill-engine" id="llmProviderBadge">ENGINE: LOCAL</span>
+      <span class="pill pill-twilio" id="twilioModeBadge">TWILIO: SIMULATOR</span>
+      <button class="btn btn-ghost btn-xs" id="resetDemoBtn" title="Reset seeded clinic schedule and logs">🔄 Reset Demo</button>
+      <button class="btn btn-primary" id="openOutboundBtn">📞 Trigger Outbound Call</button>
+    </div>
+  </header>
+
+  <section class="emergency-banner hidden" id="emergencyBanner">
+    <div class="emergency-banner-inner">
+      <span class="pulse-alert">🚨 EMERGENCY TRIAGE ESCALATION</span>
+      <span id="emergencyBannerText"></span>
+      <button class="btn btn-ghost btn-xs" id="dismissBannerBtn">Dismiss</button>
+    </div>
+  </section>
+
+  <section class="kpi-strip">
+    <div class="kpi-card">
+      <div class="kpi-label">Active Calls</div>
+      <div class="kpi-value" id="kpiActiveCalls">0</div>
+      <div class="kpi-sub" id="kpiTotalCalls">0 total calls</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Avg Turn Latency</div>
+      <div class="kpi-value accent-cyan" id="kpiAvgLatency">0 ms</div>
+      <div class="kpi-sub">End-to-end tool + NLU</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Booked Appointments</div>
+      <div class="kpi-value accent-green" id="kpiBooked">0</div>
+      <div class="kpi-sub" id="kpiOpenSlots">0 open slots (conflict-free)</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Escalations / Alerts</div>
+      <div class="kpi-value accent-red" id="kpiEscalations">0</div>
+      <div class="kpi-sub" id="kpiEmergencies">0 P1 emergencies</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Barge-In Interrupts</div>
+      <div class="kpi-value accent-amber" id="kpiInterrupts">0</div>
+      <div class="kpi-sub">Zero-echo async cancels</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Tool Executions</div>
+      <div class="kpi-value accent-purple" id="kpiTools">0</div>
+      <div class="kpi-sub">SQLite atomic + SMS</div>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <!-- LEFT: Interactive Browser Call Simulator -->
+    <section class="panel simulator-panel">
+      <div class="panel-header">
+        <h2>📱 Interactive Call Simulator</h2>
+        <span class="pill pill-muted" id="simCallState">IDLE</span>
+      </div>
+      <p class="panel-hint">
+        Speaks the exact <code>/ws/conversation</code> Twilio ConversationRelay JSON protocol live from your browser.
+      </p>
+
+      <div class="sim-config">
+        <div class="field-row">
+          <label>
+            Caller Phone
+            <input type="text" id="simCallerPhone" value="+14155550142" />
+          </label>
+          <label>
+            Caller Name
+            <input type="text" id="simCallerName" value="Jordan Taylor" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label>
+            Initial Language
+            <select id="simLanguage">
+              <option value="en-US">English (en-US)</option>
+              <option value="vi-VN">Tiếng Việt (vi-VN)</option>
+              <option value="es-MX">Español (es-MX)</option>
+            </select>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="simTtsToggle" />
+            <span>Speak replies (Browser TTS)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="sim-controls">
+        <button class="btn btn-success" id="btnStartCall">▶ Start Call (setup)</button>
+        <button class="btn btn-danger" id="btnEndCall" disabled>⏹ Hang Up</button>
+        <button class="btn btn-warning" id="btnBargeIn" disabled title="Simulate caller interrupting mid-sentence">⚡ Barge-In (interrupt)</button>
+      </div>
+
+      <div class="scenario-box">
+        <div class="section-label">One-Click Guided Demo Scenarios</div>
+        <div class="scenario-grid">
+          <button class="btn btn-scenario" data-scenario="booking_interrupt">📅 Book + Interrupt + Reschedule</button>
+          <button class="btn btn-scenario" data-scenario="emergency_triage">🚨 Chest Pain Emergency Handoff</button>
+          <button class="btn btn-scenario" data-scenario="rx_dtmf">💊 Rx Lookup + Pharmacy sendDigits</button>
+          <button class="btn btn-scenario" data-scenario="multilingual_vi">🌐 Live Switch EN → Tiếng Việt</button>
+        </div>
+      </div>
+
+      <form class="prompt-form" id="promptForm">
+        <input
+          type="text"
+          id="promptInput"
+          placeholder="Say something as the caller (e.g. 'Book Dr. Sarah Chen at 10:30 AM')..."
+          disabled
+        />
+        <button type="button" class="btn btn-ghost" id="btnMic" disabled title="Speak via Browser Web Speech API">🎙️</button>
+        <button type="submit" class="btn btn-primary" id="btnSendPrompt" disabled>Send</button>
+      </form>
+
+      <div class="live-stream-preview" id="liveStreamPreview">
+        <span class="stream-tag">ASSISTANT TTS STREAM</span>
+        <div id="liveStreamText" class="stream-text">Start a call or click any Guided Demo Scenario to see live token streaming...</div>
+      </div>
+
+      <div class="keypad-section">
+        <div class="section-label">Live DTMF Telephone Keypad (<code>type: "dtmf"</code>)</div>
+        <div class="keypad-grid">
+          <button class="key-btn" data-digit="1" disabled><strong>1</strong><span>Slots</span></button>
+          <button class="key-btn" data-digit="2" disabled><strong>2</strong><span>Rx/Order</span></button>
+          <button class="key-btn" data-digit="3" disabled><strong>3</strong><span>EN/VI/ES</span></button>
+          <button class="key-btn" data-digit="4" disabled><strong>4</strong><span>Menu</span></button>
+          <button class="key-btn" data-digit="5" disabled><strong>5</strong><span>Menu</span></button>
+          <button class="key-btn" data-digit="6" disabled><strong>6</strong><span>Menu</span></button>
+          <button class="key-btn" data-digit="7" disabled><strong>7</strong><span>Menu</span></button>
+          <button class="key-btn" data-digit="8" disabled><strong>8</strong><span>Menu</span></button>
+          <button class="key-btn key-danger" data-digit="9" disabled><strong>9</strong><span>911 Triage</span></button>
+          <button class="key-btn" data-digit="*" disabled><strong>*</strong><span>Repeat</span></button>
+          <button class="key-btn key-amber" data-digit="0" disabled><strong>0</strong><span>Human</span></button>
+          <button class="key-btn key-cyan" data-digit="#" disabled><strong>#</strong><span>sendDigits</span></button>
+        </div>
+      </div>
+
+      <details class="wire-details" open>
+        <summary>ConversationRelay Raw Wire Protocol (<code>/ws/conversation</code>)</summary>
+        <div class="wire-log" id="wireLog"></div>
+      </details>
+    </section>
+
+    <!-- CENTER: Live Transcript & Calls Monitor -->
+    <section class="panel transcript-panel">
+      <div class="panel-header">
+        <h2>🎙️ Live Call Transcript &amp; Telemetry</h2>
+        <div class="header-meta" id="selectedCallMeta">No call selected</div>
+      </div>
+
+      <div class="calls-ribbon" id="callsRibbon">
+        <div class="empty-state">Waiting for inbound or simulated calls...</div>
+      </div>
+
+      <div class="call-stats-bar hidden" id="callStatsBar">
+        <span id="statStatus" class="pill">ACTIVE</span>
+        <span id="statLang" class="pill pill-muted">en-US</span>
+        <span id="statSeverity" class="pill pill-muted">routine</span>
+        <span id="statConfidence" class="pill pill-muted">Confidence: 95%</span>
+        <span id="statLatency" class="pill pill-muted">Avg: 0 ms</span>
+        <span id="statInterrupts" class="pill pill-muted">Interrupts: 0</span>
+      </div>
+
+      <div class="transcript-feed" id="transcriptFeed">
+        <div class="empty-state">
+          Start a call on the left or run a Guided Demo Scenario to watch real-time ConversationRelay transcripts, tool calls, barge-in cutoffs, and turn latency appear here.
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Tool Calls, SQLite Appointments & Escalations -->
+    <section class="panel inspector-panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tools">🛠️ Tool Calls</button>
+        <button class="tab-btn" data-tab="schedule">📅 SQLite Schedule</button>
+        <button class="tab-btn" data-tab="escalations">🚨 Escalations &amp; SMS</button>
+      </div>
+
+      <div class="tab-pane active" id="tab-tools">
+        <div class="list-stack" id="toolCallsList">
+          <div class="empty-state">No tool executions yet.</div>
+        </div>
+      </div>
+
+      <div class="tab-pane" id="tab-schedule">
+        <div class="section-label">Booked Appointments (UNIQUE Slot Locked)</div>
+        <div class="list-stack" id="appointmentsList"></div>
+        <div class="section-label mt-16">Open Clinic Slots</div>
+        <div class="slots-grid" id="openSlotsGrid"></div>
+        <div class="section-label mt-16">Seeded Prescriptions &amp; Logistics Orders</div>
+        <div class="list-stack" id="ordersList"></div>
+      </div>
+
+      <div class="tab-pane" id="tab-escalations">
+        <div class="section-label">Priority Handoff Tickets (Non-PCI)</div>
+        <div class="list-stack" id="escalationsList">
+          <div class="empty-state">No escalations triggered.</div>
+        </div>
+        <div class="section-label mt-16">SMS Confirmation Outbox</div>
+        <div class="list-stack" id="smsList">
+          <div class="empty-state">No SMS confirmations sent yet.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Outbound Call Trigger Modal (for Judges & Operators) -->
+  <div class="modal-backdrop hidden" id="outboundModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📞 Outbound Voice AI Call Trigger</h3>
+        <button class="btn btn-ghost btn-xs" id="closeOutboundBtn">✕</button>
+      </div>
+      <p class="panel-hint">
+        Triggers <code>POST /api/calls/outbound</code>. With Twilio credentials in <code>.env</code>, Twilio calls the target phone immediately and connects to CareRelay; without credentials, logs a simulated outbound session cleanly.
+      </p>
+      <form id="outboundForm">
+        <label>
+          Target Phone Number (E.164)
+          <input type="text" id="outboundPhone" placeholder="+14155550199" required />
+        </label>
+        <label>
+          Recipient Name
+          <input type="text" id="outboundName" value="Devpost Judge" required />
+        </label>
+        <label>
+          Language
+          <select id="outboundLang">
+            <option value="en-US">English (en-US)</option>
+            <option value="vi-VN">Tiếng Việt (vi-VN)</option>
+            <option value="es-MX">Español (es-MX)</option>
+          </select>
+        </label>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">Place Call</button>
+        </div>
+      </form>
+      <pre class="outbound-result hidden" id="outboundResult"></pre>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
