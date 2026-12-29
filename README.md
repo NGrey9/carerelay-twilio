@@ -139,6 +139,15 @@ carerelay-twilio/
 
 ---
 
+## Production Starter Kit (Live Polar.sh USD Checkout) & B2B Voice AI Sprints
+
+CareRelay is **MIT-licensed and free forever (`$0`)** for local prototyping, education, and self-hosting. Teams building production Twilio ConversationRelay voice agents can also grab our turnkey commercial kit or fixed-price rollout:
+
+- **Twilio Voice AI Relay Kit v1 — `$69` USD One-Time (Polar.sh MoR):** [Buy Twilio Voice AI Relay Kit ($69) via Polar.sh](https://buy.polar.sh/polar_cl_lQCagrg5vcx33pM8YhHHYizaX5S6OPuYpzZIx2wLcPw) — instant archive delivery with zero-dependency ConversationRelay patterns, global VAT/GST invoice, and 14-day refund guarantee ([Customer Portal](https://polar.sh/ngrey9-studio/portal)).
+- **Custom Multilingual Voice AI & Twilio Rollout (`$950–$10,000` Fixed-Price SOW):** [Explore VeriStack Studio Services](https://ngrey9.github.io/veristack-studio/#services) · [nguyennhanqng123@gmail.com](mailto:nguyennhanqng123@gmail.com)
+
+---
+
 ## Maintainer & License
 
 - **Author:** Nguyen Thanh Nhan (`NGrey9`) — [VeriStack Studio](https://ngrey9.github.io/veristack-studio/)
